@@ -1,0 +1,1021 @@
+import { useState, useEffect, useContext } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { Users, Package, Settings, FileText, Shield, Activity, Zap, Truck, Crown, AlertCircle, User, Check, Cloud, Send, Mail, Key, Eye, EyeOff, Trash2, Search, Plus, Clock, AlertTriangle } from 'lucide-react';
+import ServiceConfigModal from '../components/ServiceConfigModal';
+import ResourcePoolMonitor from '../components/ResourcePoolMonitor';
+import ServicePoolManager from '../components/ServicePoolManager';
+import ResourceHealthMonitor from '../components/ResourceHealthMonitor';
+import RelaySimulator from '../components/RelaySimulator';
+import ExpandedRelayDashboard from '../components/ExpandedRelayDashboard';
+import StorageBar from '../components/StorageBar';
+
+const AdminDashboard = () => {
+    const { user } = useAuth();
+    const [loading, setLoading] = useState(true);
+    const [pendingUsers, setPendingUsers] = useState([]);
+    const [pendingSlots, setPendingSlots] = useState([]);
+    const [publicCards, setPublicCards] = useState([]);
+    const [activeTab, setActiveTab] = useState('pendingUsers');
+    const [message, setMessage] = useState('');
+    const [paidSlots, setPaidSlots] = useState([]);
+    const [selectedCredentials, setSelectedCredentials] = useState({});
+    const [selectedSlot, setSelectedSlot] = useState(null);
+    const [showServiceConfigModal, setShowServiceConfigModal] = useState(false);
+
+    // Estados para gestión de servicios
+    const [serviceStatus, setServiceStatus] = useState({
+        cloudinary: false,
+        telegram: false,
+        resend: false
+    });
+    const [serviceConfig, setServiceConfig] = useState({
+        cloudinary: { cloudName: '', apiKey: '', apiSecret: '' },
+        telegram: { botToken: '' },
+        resend: { apiKey: '' }
+    });
+    const [configModalOpen, setConfigModalOpen] = useState({
+        cloudinary: false,
+        telegram: false,
+        resend: false
+    });
+    const [testResults, setTestResults] = useState({
+        cloudinary: null,
+        telegram: null,
+        resend: null
+    });
+
+    // Verificar si es admin
+    if (!user || user.role !== 'admin') {
+        return (
+            <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+                <div className="text-center p-8 bg-white rounded-xl shadow-lg max-w-md">
+                    <AlertCircle className="mx-auto text-red-500 mb-4" size={48} />
+                    <h1 className="text-2xl font-bold text-slate-900 mb-2">Acceso Denegado</h1>
+                    <p className="text-slate-600">No tienes permisos para acceder a este panel de administración.</p>
+                </div>
+            </div>
+        );
+    }
+
+    // Cargar datos iniciales
+    useEffect(() => {
+        const loadInitialData = async () => {
+            try {
+                if (activeTab === 'subscriptions') {
+                    await fetchPendingUsers();
+                } else if (activeTab === 'slots') {
+                    await fetchPendingSlots();
+                } else if (activeTab === 'delivery') {
+                    await fetchPaidSlots();
+                } else if (activeTab === 'services') {
+                    await fetchServiceStatus();
+                } else {
+                    await fetchPublicCards();
+                }
+            } finally {
+                setLoading(false);
+            }
+        };
+
+        loadInitialData();
+    }, [activeTab]);
+
+    // Funciones para gestión de servicios
+    const fetchServiceStatus = async () => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`${import.meta.env.VITE_API_URL}/api/system/settings/status`, {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                setServiceStatus(data.status);
+                setServiceConfig(data.config || {
+                    cloudinary: { cloudName: '', apiKey: '', apiSecret: '' },
+                    telegram: { botToken: '' },
+                    resend: { apiKey: '' }
+                });
+            }
+        } catch (error) {
+            console.error('Error fetching service status:', error);
+        }
+    };
+
+    const handleTestConnection = async (service) => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`${import.meta.env.VITE_API_URL}/api/admin/services/test/${service}`, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                setTestResults(prev => ({
+                    ...prev,
+                    [service]: data.testResult
+                }));
+
+                if (data.testResult.success) {
+                    setMessage(`Conexión a ${service} exitosa: ${data.testResult.message}`);
+                } else {
+                    setMessage(`Error en conexión a ${service}: ${data.testResult.message}`);
+                }
+                setTimeout(() => setMessage(''), 5000);
+            }
+        } catch (error) {
+            setMessage('Error al probar conexión');
+            setTimeout(() => setMessage(''), 5000);
+        }
+    };
+
+    const handleSaveServiceConfig = async (service) => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`${import.meta.env.VITE_API_URL}/api/system/settings/config`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    service,
+                    config: serviceConfig[service]
+                })
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                setServiceStatus(prev => ({
+                    ...prev,
+                    [service]: false
+                }));
+                setConfigModalOpen(prev => ({
+                    ...prev,
+                    [service]: false
+                }));
+                setMessage(`${service.charAt(0).toUpperCase() + service.slice(1)} configurado exitosamente`);
+                setTimeout(() => setMessage(''), 3000);
+                // Refrescar estado
+                await fetchServiceStatus();
+            } else {
+                const errorData = await response.json();
+                setMessage(`Error: ${errorData.error || 'No se pudo guardar la configuración'}`);
+                setTimeout(() => setMessage(''), 5000);
+            }
+        } catch (error) {
+            setMessage('Error de conexión al guardar configuración');
+            setTimeout(() => setMessage(''), 5000);
+        }
+    };
+
+    const handleActivateService = async (service) => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`${import.meta.env.VITE_API_URL}/api/admin/services/activate/${service}`, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                setServiceStatus(prev => ({
+                    ...prev,
+                    [service]: true
+                }));
+                setMessage(`Servicio ${service} activado exitosamente`);
+                setTimeout(() => setMessage(''), 3000);
+            } else {
+                const errorData = await response.json();
+                setMessage(`Error: ${errorData.error || 'No se pudo activar el servicio'}`);
+                setTimeout(() => setMessage(''), 5000);
+            }
+        } catch (error) {
+            setMessage('Error al activar servicio');
+            setTimeout(() => setMessage(''), 5000);
+        }
+    };
+
+    const handleServiceConfigChange = (service, field, value) => {
+        setServiceConfig(prev => ({
+            ...prev,
+            [service]: {
+                ...prev[service],
+                [field]: value
+            }
+        }));
+    };
+
+    const openConfigModal = (service) => {
+        setConfigModalOpen(prev => ({
+            ...prev,
+            [service]: true
+        }));
+    };
+
+    const fetchPaidSlots = async () => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`${API_URL}/api/slots/admin/paid`, {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+            const data = await response.json();
+            if (response.ok) {
+                setPaidSlots(data.slots || []);
+            }
+        } catch (error) {
+            console.error('Error fetching paid slots:', error);
+        }
+    };
+
+    const activateSlot = async (slotId) => {
+        try {
+            const token = localStorage.getItem('token');
+
+            // Validar que se hayan seleccionado credenciales
+            if (!selectedCredentials[slotId]) {
+                setMessage('Por favor selecciona una apiKey para este slot antes de activar.');
+                return;
+            }
+
+            const response = await fetch(`${API_URL}/api/slots/admin/activate`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    slotId,
+                    credentials: selectedCredentials[slotId]
+                })
+            });
+
+            const data = await response.json();
+            if (response.ok) {
+                setMessage(`✅ Slot activado exitosamente: ${data.message}`);
+                // Recargar lista de slots pagados
+                fetchPaidSlots();
+                // Limpiar selección
+                setSelectedCredentials(prev => {
+                    const newSelection = { ...prev };
+                    delete newSelection[slotId];
+                    return newSelection;
+                });
+            } else {
+                setMessage('Error al activar slot: ' + (data.error || 'Intenta de nuevo'));
+            }
+        } catch (error) {
+            console.error('Error activating slot:', error);
+            setMessage('Error al activar slot: ' + error.message);
+        }
+    };
+
+    const fetchPendingUsers = async () => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch('http://localhost:3000/api/admin/pending-users', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                setPendingUsers(data);
+            } else if (response.status === 401) {
+                // Error de autenticación - limpiar token y redirigir
+                localStorage.removeItem('token');
+                setMessage('Sesión expirada. Por favor inicia sesión nuevamente.');
+                setTimeout(() => {
+                    window.location.href = '/login';
+                }, 2000);
+            } else if (response.status === 403) {
+                setMessage('No tienes permisos de administrador para acceder a esta función.');
+            } else {
+                setMessage('Error al cargar usuarios pendientes');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            setMessage('Error de conexión al cargar usuarios pendientes');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const fetchPublicCards = async () => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch('http://localhost:3000/api/admin/public-cards', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                setPublicCards(data);
+            } else {
+                setMessage('Error al cargar tarjetas públicas');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            setMessage('Error de conexión');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const fetchPendingSlots = async () => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch('http://localhost:3000/api/admin/pending-slots', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                setPendingSlots(data);
+            } else {
+                setMessage('Error al cargar slots pendientes');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            setMessage('Error de conexión');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const approvePlan = async (userId, planId) => {
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`http://localhost:3000/api/admin/approve-plan/${userId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ planId })
+            });
+
+            if (response.ok) {
+                setMessage('Plan aprobado exitosamente');
+                fetchPendingUsers(); // Recargar lista
+            } else {
+                setMessage('Error al aprobar plan');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            setMessage('Error de conexión');
+        }
+    };
+
+    const deleteCard = async (cardId) => {
+        if (!confirm('¿Estás seguro de que quieres eliminar esta tarjeta? Esta acción no se puede deshacer.')) {
+            return;
+        }
+
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`http://localhost:3000/api/admin/cards/${cardId}`, {
+                method: 'DELETE',
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                setMessage('Tarjeta eliminada exitosamente');
+                fetchPublicCards(); // Recargar lista
+            } else {
+                setMessage('Error al eliminar tarjeta');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            setMessage('Error de conexión');
+        }
+    };
+
+    const rejectSlot = async (slotId) => {
+        const reason = prompt('Por favor, indica el motivo del rechazo:');
+        if (!reason) return;
+
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`http://localhost:3000/api/admin/reject-slot/${slotId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ reason })
+            });
+
+            if (response.ok) {
+                setMessage('Slot rechazado');
+                fetchPendingSlots(); // Recargar lista
+            } else {
+                setMessage('Error al rechazar slot');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            setMessage('Error de conexión');
+        }
+    };
+
+    const rejectPlan = async (userId) => {
+        const reason = prompt('Por favor, indica el motivo del rechazo:');
+        if (!reason) return;
+
+        try {
+            const token = localStorage.getItem('token');
+            const response = await fetch(`http://localhost:3000/api/admin/reject-plan/${userId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ reason })
+            });
+
+            if (response.ok) {
+                setMessage('Plan rechazado');
+                fetchPendingUsers(); // Recargar lista
+            } else {
+                setMessage('Error al rechazar plan');
+            }
+        } catch (error) {
+            console.error('Error:', error);
+            setMessage('Error de conexión');
+        }
+    };
+
+    const openCredentialModal = (slot) => {
+        setSelectedSlot(slot);
+        setShowServiceConfigModal(true);
+    };
+
+    const handleAssignCredentials = async (slotId, credentials) => {
+        try {
+            const token = localStorage.getItem('token');
+
+            const response = await fetch('http://localhost:3000/api/admin/assign-credentials', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    slotId: slotId,
+                    credentials: credentials
+                })
+            });
+
+            const data = await response.json();
+
+            if (response.ok) {
+                setMessage('Credenciales asignadas exitosamente');
+                setShowServiceConfigModal(false);
+                setSelectedSlot(null);
+                fetchPendingSlots(); // Recargar lista
+            } else {
+                setMessage(`Error: ${data.error || 'No se pudo asignar las credenciales'}`);
+            }
+        } catch (error) {
+            console.error('Error assigning credentials:', error);
+            setMessage('Error de conexión al asignar credenciales');
+        }
+    };
+
+    if (loading) {
+        return (
+            <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="min-h-screen bg-slate-50 p-8">
+            {/* Header */}
+            <div className="mb-8">
+                <div className="flex items-center gap-3 mb-6">
+                    <Crown className="text-yellow-500" size={32} />
+                    <h1 className="text-3xl font-bold text-slate-900">Panel de Administración</h1>
+                </div>
+
+                {/* Server Storage Bar */}
+                <div className="mb-6">
+                    <StorageBar isAdmin={true} />
+                </div>
+
+                {/* Tab Navigation */}
+                <div className="flex space-x-1 border-b border-slate-200">
+                    <button onClick={() => setActiveTab('monitoring')} className={`pb-4 px-1 font-bold text-sm uppercase ${activeTab === 'monitoring' ? 'border-b-4 border-blue-600 text-blue-600' : 'text-slate-400'}`}>
+                        <Activity className="inline mr-2" size={16} /> Monitor
+                    </button>
+                    <button onClick={() => setActiveTab('content')} className={`pb-4 px-1 font-bold text-sm uppercase ${activeTab === 'content' ? 'border-b-4 border-blue-600 text-blue-600' : 'text-slate-400'}`}>
+                        <FileText className="inline mr-2" size={16} /> Contenido Público
+                    </button>
+                    <button onClick={() => setActiveTab('services')} className={`pb-4 px-1 font-bold text-sm uppercase ${activeTab === 'services' ? 'border-b-4 border-blue-600 text-blue-600' : 'text-slate-400'}`}>
+                        <Settings className="inline mr-2" size={16} /> Servicios
+                    </button>
+                </div>
+
+                <p className="text-slate-600">
+                    {activeTab === 'monitoring'
+                        ? 'Monitor en tiempo real del pool de recursos'
+                        : activeTab === 'content'
+                            ? 'Gestión de contenido público'
+                            : 'Configuración de servicios esenciales'
+                    }
+                </p>
+            </div>
+
+            {/* Message */}
+            {message && (
+                <div className={`mb-6 p-4 rounded-lg ${message.includes('exitosamente')
+                    ? 'bg-green-50 text-green-700 border border-green-200'
+                    : 'bg-red-50 text-red-700 border border-red-200'
+                    }`}>
+                    {message}
+                </div>
+            )}
+
+            {/* Stats */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+                <div className="bg-white p-6 rounded-xl shadow-sm">
+                    <div className="flex items-center gap-3">
+                        <User className="text-blue-500" size={24} />
+                        <div>
+                            <p className="text-2xl font-bold text-slate-900">{pendingUsers.length}</p>
+                            <p className="text-sm text-slate-600">Usuarios Pendientes</p>
+                        </div>
+                    </div>
+                </div>
+                <div className="bg-white p-6 rounded-xl shadow-sm">
+                    <div className="flex items-center gap-3">
+                        <Settings className="text-orange-500" size={24} />
+                        <div>
+                            <p className="text-2xl font-bold text-slate-900">{pendingSlots.length}</p>
+                            <p className="text-sm text-slate-600">Slots Pendientes</p>
+                        </div>
+                    </div>
+                </div>
+                <div className="bg-white p-6 rounded-xl shadow-sm">
+                    <div className="flex items-center gap-3">
+                        <FileText className="text-purple-500" size={24} />
+                        <div>
+                            <p className="text-2xl font-bold text-slate-900">{publicCards.length}</p>
+                            <p className="text-sm text-slate-600">Tarjetas Públicas</p>
+                        </div>
+                    </div>
+                </div>
+                <div className="bg-white p-6 rounded-xl shadow-sm">
+                    <div className="flex items-center gap-3">
+                        <Shield className="text-green-500" size={24} />
+                        <div>
+                            <p className="text-2xl font-bold text-slate-900">Admin</p>
+                            <p className="text-sm text-slate-600">{user.email}</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Content based on active tab */}
+            {activeTab === 'monitoring' ? (
+                /* Pending Slots Table */
+                <div className="bg-white rounded-xl shadow-sm overflow-hidden">
+                    <div className="p-6 border-b border-slate-200">
+                        <h2 className="text-xl font-semibold text-slate-900">Slots Pendientes de Aprobación</h2>
+                    </div>
+
+                    {pendingSlots.length === 0 ? (
+                        <div className="p-12 text-center">
+                            <Check className="mx-auto text-green-500 mb-4" size={48} />
+                            <p className="text-slate-600">No hay slots pendientes de aprobación</p>
+                        </div>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full">
+                                <thead className="bg-slate-50">
+                                    <tr>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Usuario</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Servicio</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Tipo</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Precio</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Estado</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-200">
+                                    {pendingSlots.map((slot) => (
+                                        <tr key={slot.id} className="hover:bg-slate-50">
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <div className="flex items-center">
+                                                    <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center mr-3">
+                                                        <User size={16} className="text-blue-600" />
+                                                    </div>
+                                                    <span className="text-sm font-medium text-slate-900">{slot.User?.username || 'Usuario'}</span>
+                                                </div>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <div className="flex items-center">
+                                                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center mr-3 ${slot.slotType === 'telegram' ? 'bg-green-100' :
+                                                        slot.slotType === 'cloudinary' ? 'bg-blue-100' :
+                                                            'bg-purple-100'
+                                                        }`}>
+                                                        <span className={
+                                                            slot.slotType === 'telegram' ? 'text-green-600' :
+                                                                slot.slotType === 'cloudinary' ? 'text-blue-600' :
+                                                                    'text-purple-600'
+                                                        }>
+                                                            {slot.slotType === 'telegram' ? '📱' :
+                                                                slot.slotType === 'cloudinary' ? '☁️' :
+                                                                    '📧'}
+                                                        </span>
+                                                    </div>
+                                                    <div>
+                                                        <span className="text-sm font-medium text-slate-900">{slot.slotName}</span>
+                                                        <p className="text-xs text-slate-500">{slot.slotType}</p>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <span className={`px-2 py-1 text-xs font-semibold rounded-full ${slot.slotType === 'telegram' ? 'bg-green-100 text-green-800' :
+                                                    slot.slotType === 'cloudinary' ? 'bg-blue-100 text-blue-800' :
+                                                        'bg-purple-100 text-purple-800'
+                                                    }`}>
+                                                    {slot.slotType === 'telegram' ? 'Telegram' :
+                                                        slot.slotType === 'cloudinary' ? 'Cloudinary' :
+                                                            'Resend'}
+                                                </span>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <span className="text-sm font-semibold text-slate-900">${slot.price}</span>
+                                                <span className="text-xs text-slate-500">/mes</span>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <span className="px-2 py-1 text-xs font-semibold rounded-full bg-orange-100 text-orange-800">
+                                                    {slot.status?.toUpperCase() || 'PENDING'}
+                                                </span>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-sm">
+                                                <button
+                                                    onClick={() => openCredentialModal(slot)}
+                                                    className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 mr-2"
+                                                >
+                                                    <Key size={14} className="mr-1" />
+                                                    Asignar Credenciales
+                                                </button>
+                                                <button
+                                                    onClick={() => rejectSlot(slot.id)}
+                                                    className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                                                >
+                                                    <X size={14} className="mr-1" />
+                                                    Rechazar
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+            ) : activeTab === 'services' ? (
+                /* Service Pool Management */
+                <ServicePoolManager />
+            ) : null}
+        </div>
+    );
+};
+
+export default AdminDashboard;
+                                                    <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${slot.slotType === 'whatsapp' ? 'bg-green-100 text-green-800' :
+                                                        slot.slotType === 'resend' ? 'bg-purple-100 text-purple-800' :
+                                                            'bg-blue-100 text-blue-800'
+                                                        }`}>
+                                                        {slot.slotType === 'whatsapp' && '📱'}
+                                                        {slot.slotType === 'resend' && '📧'}
+                                                        {slot.slotType === 'cloudinary' && '☁️'}
+                                                        {slot.slotType}
+                                                    </span>
+                                                </td>
+                                                <td className="px-6 py-4 whitespace-nowrap">
+                                                    <div className="text-sm font-medium text-slate-900">{slot.slotName}</div>
+                                                    <div className="text-xs text-slate-500">{new Date(slot.purchasedAt).toLocaleDateString()}</div>
+                                                </td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-500">
+                                                    {new Date(slot.purchasedAt).toLocaleDateString()}
+                                                </td>
+                                                <td className="px-6 py-4 whitespace-nowrap">
+                                                    <select
+                                                        className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                                        onChange={(e) => setSelectedCredentials(prev => ({
+                                                            ...prev,
+                                                            [slot.id]: e.target.value
+                                                        }))}
+                                                        value={selectedCredentials[slot.id] || ''}
+                                                    >
+                                                        <option value="">Seleccionar apiKey...</option>
+                                                        <option value="TEST_WA_001">TEST_WA_001</option>
+                                                        <option value="TEST_WA_002">TEST_WA_002</option>
+                                                        <option value="TEST_WA_003">TEST_WA_003</option>
+                                                        <option value="TEST_WA_004">TEST_WA_004</option>
+                                                        <option value="TEST_WA_005">TEST_WA_005</option>
+                                                        <option value="TEST_RE_001">TEST_RE_001</option>
+                                                        <option value="TEST_RE_002">TEST_RE_002</option>
+                                                        <option value="TEST_RE_003">TEST_RE_003</option>
+                                                        <option value="TEST_RE_004">TEST_RE_004</option>
+                                                        <option value="TEST_RE_005">TEST_RE_005</option>
+                                                        <option value="TEST_CL_001">TEST_CL_001</option>
+                                                        <option value="TEST_CL_002">TEST_CL_002</option>
+                                                        <option value="TEST_CL_003">TEST_CL_003</option>
+                                                        <option value="TEST_CL_004">TEST_CL_004</option>
+                                                        <option value="TEST_CL_005">TEST_CL_005</option>
+                                                    </select>
+                                                </td>
+                                                <td className="px-6 py-4 whitespace-nowrap">
+                                                    <button
+                                                        onClick={() => activateSlot(slot.id)}
+                                                        disabled={!selectedCredentials[slot.id]}
+                                                        className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${selectedCredentials[slot.id]
+                                                            ? 'bg-green-600 text-white hover:bg-green-700'
+                                                            : 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                                                            }`}
+                                                    >
+                                                        {selectedCredentials[slot.id] ? 'Activar y Entregar' : 'Seleccionar API Key'}
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            ) : activeTab === 'monitoring' ? (
+                /* Resource Pool Monitoring */
+                <div className="space-y-6">
+                    <div className="bg-white rounded-xl shadow-sm p-6">
+                        <h2 className="text-xl font-semibold text-slate-900 mb-6">Monitor de Pool de Recursos</h2>
+
+                        {/* Service Type Selector */}
+                        <div className="mb-6">
+                            <label className="block text-sm font-medium text-slate-700 mb-2">Seleccionar Servicio</label>
+                            <select
+                                id="service-type-selector"
+                                className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                defaultValue="whatsapp"
+                                onChange={(e) => {
+                                    // Update all monitors when service type changes
+                                    const monitors = document.querySelectorAll('[data-service-monitor]');
+                                    monitors.forEach(monitor => {
+                                        if (monitor.dataset.serviceMonitor === e.target.value) {
+                                            monitor.style.display = 'block';
+                                        } else {
+                                            monitor.style.display = 'none';
+                                        }
+                                    });
+                                }}
+                            >
+                                <option value="whatsapp">📱 WhatsApp</option>
+                                <option value="cloudinary">☁️ Cloudinary</option>
+                                <option value="resend">📧 Resend</option>
+                            </select>
+                        </div>
+
+                        {/* Resource Monitors */}
+                        <div className="space-y-6">
+                            <div data-service-monitor="whatsapp">
+                                <ResourcePoolMonitor userId={user?.id} serviceType="whatsapp" />
+                            </div>
+                            <div data-service-monitor="cloudinary" style={{ display: 'none' }}>
+                                <ResourcePoolMonitor userId={user?.id} serviceType="cloudinary" />
+                            </div>
+                            <div data-service-monitor="resend" style={{ display: 'none' }}>
+                                <ResourcePoolMonitor userId={user?.id} serviceType="resend" />
+                            </div>
+                        </div>
+
+                        {/* Resource Health Monitor */}
+                        <div className="mt-6">
+                            <ResourceHealthMonitor userId={user?.id} serviceType="whatsapp" />
+                        </div>
+                    </div>
+
+                    {/* Detailed Resources Table */}
+                    <div className="bg-white rounded-xl shadow-sm overflow-hidden">
+                        <div className="p-6 border-b border-slate-200">
+                            <h3 className="text-lg font-semibold text-slate-900">Recursos Detallados</h3>
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="w-full">
+                                <thead className="bg-slate-50">
+                                    <tr>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Servicio</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Identificador</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Uso Diario</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Límite</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Estado</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Último Uso</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-200">
+                                    <tr>
+                                        <td colSpan="7" className="px-6 py-8 text-center text-slate-500">
+                                            <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600 mx-auto mb-2"></div>
+                                            Cargando recursos detallados...
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            ) : activeTab === 'content' ? (
+                /* Content Moderation Table */
+                <div className="bg-white rounded-xl shadow-sm overflow-hidden">
+                    <div className="p-6 border-b border-slate-200">
+                        <h2 className="text-xl font-semibold text-slate-900">Moderación de Tarjetas Públicas</h2>
+                    </div>
+
+                    {publicCards.length === 0 ? (
+                        <div className="p-12 text-center">
+                            <FileText className="mx-auto text-purple-500 mb-4" size={48} />
+                            <p className="text-slate-600">No hay tarjetas públicas para moderar</p>
+                        </div>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full">
+                                <thead className="bg-slate-50">
+                                    <tr>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Título</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Autor</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Categoría</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Visibilidad</th>
+                                        <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-200">
+                                    {publicCards.map((card) => (
+                                        <tr key={card.id} className="hover:bg-slate-50">
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <div className="flex items-center">
+                                                    <FileText size={16} className="text-purple-600 mr-3" />
+                                                    <span className="text-sm font-medium text-slate-900 truncate max-w-xs">{card.title}</span>
+                                                </div>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-600">
+                                                {card.User?.username || 'Usuario desconocido'}
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <span className="px-2 py-1 text-xs font-semibold rounded-full bg-purple-100 text-purple-800">
+                                                    {card.category || 'General'}
+                                                </span>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
+                                                <div className="flex items-center text-sm text-green-600">
+                                                    <Eye size={14} className="mr-1" />
+                                                    Pública
+                                                </div>
+                                            </td>
+                                            <td className="px-6 py-4 whitespace-nowrap text-sm">
+                                                <button
+                                                    onClick={() => deleteCard(card.id)}
+                                                    className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                                                >
+                                                    <Trash2 size={14} className="mr-1" />
+                                                    Eliminar
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Service Configuration Modal */}
+            <ServiceConfigModal
+                isOpen={showServiceConfigModal}
+                onClose={() => {
+                    setShowServiceConfigModal(false);
+                    setSelectedSlot(null);
+                }}
+                slot={selectedSlot}
+                onAssignCredentials={handleAssignCredentials}
+            />
+
+            {/* Modales de Configuración de Servicios */}
+
+            {/* Modal Cloudinary */}
+            {configModalOpen.cloudinary && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl animate-in fade-in zoom-in duration-200">
+                        <div className="flex justify-between items-center p-6 border-b">
+                            <h3 className="text-lg font-semibold text-slate-900">Configurar Cloudinary</h3>
+                            <button onClick={() => setConfigModalOpen(prev => ({ ...prev, cloudinary: false }))}
+                                className="p-2 hover:bg-slate-100 rounded-full text-slate-400">
+                                <X size={20} />
+                            </button>
+                        </div>
+                        <div className="p-6 space-y-4">
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 mb-2">Cloud Name</label>
+                                <input type="text" value={serviceConfig.cloudinary.cloudName}
+                                    onChange={(e) => handleServiceConfigChange('cloudinary', 'cloudName', e.target.value)}
+                                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                    placeholder="tu-cloud-name" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 mb-2">API Key</label>
+                                <input type="password" value={serviceConfig.cloudinary.apiKey}
+                                    onChange={(e) => handleServiceConfigChange('cloudinary', 'apiKey', e.target.value)}
+                                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                    placeholder="API Key de Cloudinary" />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 mb-2">API Secret</label>
+                                <input type="password" value={serviceConfig.cloudinary.apiSecret}
+                                    onChange={(e) => handleServiceConfigChange('cloudinary', 'apiSecret', e.target.value)}
+                                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                    placeholder="API Secret de Cloudinary" />
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-3 p-6 border-t">
+                            <button onClick={() => handleTestConnection('cloudinary')}
+                                className="px-4 py-2 bg-blue-100 text-blue-700 rounded-lg font-medium hover:bg-blue-200 transition-colors">
+                                Probar Conexión
+                            </button>
+                            <button onClick={() => setConfigModalOpen(prev => ({ ...prev, cloudinary: false }))}
+                                className="px-4 py-2 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg font-medium">
+                                Cancelar
+                            </button>
+                            <button onClick={() => handleSaveServiceConfig('cloudinary')}
+                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium">
+                                Guardar Configuración
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal Telegram */}
+            {/* Modal Resend */}
+            {configModalOpen.resend && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl animate-in fade-in zoom-in duration-200">
+                        <div className="flex justify-between items-center p-6 border-b">
+                            <h3 className="text-lg font-semibold text-slate-900">Configurar Email Service</h3>
+                            <button onClick={() => setConfigModalOpen(prev => ({ ...prev, resend: false }))}
+                                className="p-2 hover:bg-slate-100 rounded-full text-slate-400">
+                                <X size={20} />
+                            </button>
+                        </div>
+                        <div className="p-6 space-y-4">
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 mb-2">API Key</label>
+                                <input type="password" value={serviceConfig.resend.apiKey}
+                                    onChange={(e) => handleServiceConfigChange('resend', 'apiKey', e.target.value)}
+                                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                    placeholder="API Key de Resend" />
+                            </div>
+                            <div className="bg-green-50 p-4 rounded-lg">
+                                <p className="text-sm text-green-800">
+                                    <strong>Importante:</strong> Esta API Key se usará para enviar correos de recuperación y notificaciones del sistema.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-3 p-6 border-t">
+                            <button onClick={() => setConfigModalOpen(prev => ({ ...prev, resend: false }))}
+                                className="px-4 py-2 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg font-medium">
+                                Cancelar
+                            </button>
+                            <button onClick={() => handleSaveServiceConfig('resend')}
+                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium">
+                                Guardar Configuración
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default AdminDashboard;
