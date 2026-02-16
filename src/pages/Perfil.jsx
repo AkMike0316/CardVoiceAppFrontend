@@ -61,10 +61,9 @@ const Perfil = () => {
             const token = localStorage.getItem('token');
             if (!token) return;
 
-            // Fetch tarjetas, recursos y favoritos en paralelo para optimizar
-            const [cardsRes, resourcesRes, favoritesRes] = await Promise.all([
-                fetch(`${API_BASE}/api/cards`, { headers: { 'Authorization': `Bearer ${token}` } }),
-                fetch(`${API_BASE}/api/userresources`, { headers: { 'Authorization': `Bearer ${token}` } }),
+            // Fetch tarjetas del usuario y favoritos en paralelo
+            const [cardsRes, favoritesRes] = await Promise.all([
+                fetch(`${API_BASE}/api/cards/user`, { headers: { 'Authorization': `Bearer ${token}` } }),
                 fetch(`${API_BASE}/api/cards/favorites`, { headers: { 'Authorization': `Bearer ${token}` } })
             ]);
 
@@ -72,10 +71,6 @@ const Perfil = () => {
                 const cardsData = await cardsRes.json();
                 const cards = Array.isArray(cardsData) ? cardsData : (cardsData.cards || []);
                 setUserCards(cards);
-            }
-            if (resourcesRes.ok) {
-                const resourcesData = await resourcesRes.json();
-                setUserResources(Array.isArray(resourcesData) ? resourcesData : []);
             }
             if (favoritesRes.ok) {
                 const favoritesData = await favoritesRes.json();
@@ -276,14 +271,42 @@ const Perfil = () => {
                     <StorageBar />
                 </div>
 
-                <div className="flex justify-between items-center mb-6">
-                    <h2 className="text-xl font-bold text-slate-800">My Cards</h2>
+                {/* Tabs for Mis Cards and Mis Favoritos */}
+                <div className="flex border-b border-slate-200 mb-6">
                     <button
-                        onClick={() => setIsModalOpen(true)}
-                        className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition"
+                        onClick={() => setActiveTab('mismo')}
+                        className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors ${
+                            activeTab === 'mismo'
+                                ? 'border-blue-500 text-blue-600'
+                                : 'border-transparent text-slate-500 hover:text-slate-700'
+                        }`}
                     >
-                        <PlusCircle size={20} /> Create Card
+                        Mis Cards
                     </button>
+                    <button
+                        onClick={() => setActiveTab('favoritos')}
+                        className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors ${
+                            activeTab === 'favoritos'
+                                ? 'border-blue-500 text-blue-600'
+                                : 'border-transparent text-slate-500 hover:text-slate-700'
+                        }`}
+                    >
+                        Mis Favoritos
+                    </button>
+                </div>
+
+                <div className="flex justify-between items-center mb-6">
+                    <h2 className="text-xl font-bold text-slate-800">
+                        {activeTab === 'mismo' ? 'My Cards' : 'My Favorites'}
+                    </h2>
+                    {activeTab === 'mismo' && (
+                        <button
+                            onClick={() => setIsModalOpen(true)}
+                            className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition"
+                        >
+                            <PlusCircle size={20} /> Create Card
+                        </button>
+                    )}
                 </div>
                 
                 {loadingCards ? (
